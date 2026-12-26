@@ -15,7 +15,7 @@ SUPPORTED_PROVIDERS = [
 
 
 class CarrierSyncService:
-    """Carrier sync layer with provider adapters and deterministic fallback status mapping."""
+    """Reads a shipment's status from FedEx, UPS or DHL. Without a key it changes nothing and says so."""
 
     @staticmethod
     def provider_key(value: str | None) -> str:
@@ -29,20 +29,6 @@ class CarrierSyncService:
         if value in {"dhl", "dhl global"}:
             return "dhl"
         return "manual"
-
-    @staticmethod
-    def status_for_tracking_number(tracking_number: str, provider: str) -> str:
-        if not tracking_number:
-            return "pending"
-        total = sum(ord(ch) for ch in tracking_number)
-        provider_order = {
-            "manual": ["pending", "picked_up", "in_transit", "out_for_delivery", "delivered"],
-            "fedex": ["picked_up", "in_transit", "out_for_delivery", "delivered", "in_transit"],
-            "ups": ["picked_up", "in_transit", "in_transit", "out_for_delivery", "delivered"],
-            "dhl": ["in_transit", "out_for_delivery", "in_transit", "delivered", "picked_up"],
-        }
-        options = provider_order.get(provider, provider_order["manual"])
-        return options[total % len(options)]
 
     @staticmethod
     def _normalize_status(status: str | None) -> str:
@@ -175,12 +161,16 @@ class CarrierSyncService:
         tracking_number = shipment.carrier_tracking_number or shipment.tracking_number
         carrier_status, location, provider_ready = cls._fetch_external_status(provider, tracking_number, business)
         if carrier_status is None:
-            carrier_status = cls.status_for_tracking_number(tracking_number, provider)
-            source = "fallback"
-            message = f"Carrier sync fell back to the deterministic status model for {provider.upper()}."
-        else:
-            source = "provider"
-            message = f"Carrier status synced via {provider.upper()} from the live provider feed."
+            return {
+                "updated": False,
+                "carrier_status": shipment.carrier_status or "pending",
+                "provider": provider,
+                "message": f"Nothing was changed: {location}.",
+                "source": "none",
+                "provider_ready": False,
+            }
+        message = f"Status read from {provider.upper()}."
+        source = "provider"
 
         shipment.carrier_status = carrier_status
         shipment.carrier_last_sync_at = timezone.now()

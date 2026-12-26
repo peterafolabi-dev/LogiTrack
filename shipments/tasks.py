@@ -27,7 +27,7 @@ def queue_shipment_notification(shipment_id: int, event_type: str):
     if not business:
         return
 
-    if event_type == "shipment.exception" and not business.notify_on_exception:
+    if event_type in {"shipment.exception", "shipment.delayed"} and not business.notify_on_exception:
         return
     if event_type in {"shipment.created", "shipment.picked_up", "shipment.in_transit", "shipment.out_for_delivery", "shipment.delivered"} and not business.notify_on_status_change:
         return
@@ -48,7 +48,7 @@ def send_shipment_notification(self, shipment_id, event_type):
     if not business or not business.email_notifications_enabled or not shipment.recipient_email:
         return "Notifications disabled or recipient missing"
 
-    if event_type == "shipment.exception" and not business.notify_on_exception:
+    if event_type in {"shipment.exception", "shipment.delayed"} and not business.notify_on_exception:
         return "Exception notifications disabled"
     if event_type in {"shipment.created", "shipment.picked_up", "shipment.in_transit", "shipment.out_for_delivery", "shipment.delivered"} and not business.notify_on_status_change:
         return "Status notifications disabled"
@@ -61,6 +61,9 @@ def send_shipment_notification(self, shipment_id, event_type):
         "shipment.out_for_delivery": ("Out for delivery", f"Shipment {shipment.tracking_number} is out for delivery today.\n\nTrack it here: {tracking_link}"),
         "shipment.delivered": ("Shipment delivered", f"Shipment {shipment.tracking_number} has been delivered successfully.\n\nTrack it here: {tracking_link}"),
         "shipment.exception": ("Shipment exception", f"Shipment {shipment.tracking_number} has an exception noted and needs attention.\n\nTrack it here: {tracking_link}"),
+        "shipment.delayed": ("Your delivery will be late", f"A road on the way is blocked, so shipment {shipment.tracking_number} is taking longer. "
+                             + (f"We now expect it on {timezone.localtime(shipment.estimated_delivery):%A %d %B at %H:%M}." if shipment.estimated_delivery else "We will write again when we have a new time.")
+                             + f"\n\nFollow it here: {tracking_link}"),
         "shipment.reminder": ("Delivery reminder", f"This is a delivery reminder for shipment {shipment.tracking_number}. Please review the latest delivery instructions or follow-up details here: {tracking_link}"),
     }
     subject, message = status_map.get(event_type, ("Shipment update", f"Shipment {shipment.tracking_number} has a status update.\n\nTrack here: {tracking_link}"))

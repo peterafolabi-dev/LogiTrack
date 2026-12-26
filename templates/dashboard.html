@@ -1,226 +1,32 @@
-{% extends 'base.html' %}
-{% load logitrack_tags %}
-
-{% block title %}Operations Command | LogiTrack{% endblock %}
-{% block site_header %}{% endblock site_header %}
-{% block content %}
-<div class="-mx-4 -my-8 min-h-screen bg-[#f7f8fa] text-zinc-900 sm:-mx-6 lg:-mx-8">
-  <header class="sticky top-0 z-20 border-b border-zinc-200 bg-white/95 backdrop-blur">
-    <div class="mx-auto flex max-w-[1600px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
-      <div class="flex min-w-0 items-center gap-3">
-        <a href="{% url 'landing' %}" class="flex shrink-0 items-center gap-2 font-bold tracking-tight"><span class="grid h-8 w-8 place-items-center rounded-lg bg-zinc-950 text-emerald-400">L</span>LogiTrack</a>
-        <span class="hidden h-6 w-px bg-zinc-200 sm:block"></span>
-        <span class="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono text-[9px] font-semibold tracking-wide text-emerald-800 sm:inline-flex"><span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> PRODUCTION FLEET</span>
-      </div>
-      <nav class="hidden items-center gap-1 lg:flex" aria-label="Operations">
-        <a href="{% url 'dashboard' %}" class="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-900">Overview</a>
-        <a href="#live-shipments" class="rounded-lg px-3 py-2 text-xs text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-900">Live telemetry</a>
-        <a href="{% url 'shipments_list' %}" class="rounded-lg px-3 py-2 text-xs text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-900">Shipments</a>
-        <a href="{% url 'shipments_list' %}?status=in_transit" class="rounded-lg px-3 py-2 text-xs text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-900">Couriers</a>
-        <a href="{% url 'shipments_list' %}?range=7d" class="rounded-lg px-3 py-2 text-xs text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-900">Analytics</a>
-      </nav>
-      <div class="flex shrink-0 items-center gap-2">
-        <form action="{% url 'shipments_list' %}" method="get" role="search" class="hidden sm:block"><label class="sr-only" for="dashboard-global-search">Search shipments</label><input id="dashboard-global-search" type="search" name="q" placeholder="Search shipments..." class="w-44 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[11px] outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 lg:w-56" /></form>
-        <details class="relative"><summary class="relative cursor-pointer list-none rounded-lg border border-zinc-200 p-2 text-zinc-500 hover:bg-zinc-50" aria-label="Shipment alerts"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{% if shared_alert_counts.total %}<span class="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-rose-600 px-1 font-mono text-[8px] text-white">{{ shared_alert_counts.total }}</span>{% endif %}</summary><div class="absolute right-0 z-30 mt-2 w-60 rounded-xl border border-zinc-200 bg-white p-2 text-xs text-zinc-800 shadow-xl"><a href="{% url 'shipments_list' %}?status=failed" class="flex justify-between rounded-lg px-2 py-2 hover:bg-zinc-50">Failed deliveries <span class="text-rose-600">{{ shared_alert_counts.failed }}</span></a><a href="{% url 'shipments_list' %}?attention=sla_risk" class="flex justify-between rounded-lg px-2 py-2 hover:bg-zinc-50">SLA risk <span class="text-amber-600">{{ shared_alert_counts.due }}</span></a></div></details>
-        <a href="{% url 'profile' %}" class="flex items-center gap-2 rounded-lg border border-zinc-200 p-1.5 pr-2.5 transition hover:bg-zinc-50"><span class="grid h-7 w-7 place-items-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-900">{{ request.user.username|slice:":1"|upper }}</span><span class="hidden text-left sm:block"><span class="block text-[10px] font-semibold text-zinc-800">{{ request.user.get_full_name|default:request.user.username }}</span><span class="block text-[9px] text-zinc-400">Fleet Ops Lead</span></span></a>
-        <a href="{% url 'logout' %}" class="rounded-lg border border-zinc-200 px-2.5 py-2 text-[11px] font-medium text-zinc-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700">Log out</a>
-      </div>
-    </div>
-  </header>
-
-  <main class="mx-auto max-w-[1600px] px-4 py-7 sm:px-6 lg:px-8">
-    <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div><p class="font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Fleet dispatch / Overview{% if organization %} / {{ organization }}{% endif %}</p><h1 class="mt-2 text-3xl font-semibold tracking-tighter text-zinc-950">Operations Command</h1><p class="mt-1 text-xs text-zinc-500">Live fleet dispatch, consignment statuses, and delivery exceptions.</p></div>
-      <div class="flex flex-wrap items-center gap-2">
-        <form method="get"><label for="dashboard-range" class="sr-only">Dashboard date range</label><select id="dashboard-range" name="range" onchange="this.form.submit()" class="rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-xs text-zinc-700 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15"><option value="24h" {% if date_range == '24h' %}selected{% endif %}>Last 24 hours</option><option value="today" {% if date_range == 'today' %}selected{% endif %}>Today</option><option value="all" {% if date_range == 'all' %}selected{% endif %}>All time</option></select></form>
-        <a href="{% url 'shipments_list' %}?export=csv" class="rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50">Export CSV / API</a>
-        <a href="{% url 'shipment_create' %}" class="rounded-lg bg-emerald-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700">+ Create shipment <kbd class="ml-2 rounded border border-white/25 px-1 py-0.5 font-mono text-[9px]">N</kbd></a>
-      </div>
-    </div>
-
-    <section aria-label="Shipment status metrics" class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-      {% for value, label in shipment_status_choices %}
-        <a href="{% url 'shipments_list' %}?status={{ value }}" class="group rounded-xl border border-zinc-200 bg-white p-3.5 transition duration-200 hover:border-zinc-300 hover:shadow-sm">
-          <div class="flex items-center justify-between gap-2"><span class="truncate text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-500">{{ label }}</span><span class="h-2 w-2 rounded-full {% if value == 'pending' %}bg-slate-400{% elif value == 'picked_up' %}bg-sky-500{% elif value == 'in_transit' %}bg-indigo-500{% elif value == 'out_for_delivery' %}bg-emerald-500{% elif value == 'delivered' %}bg-teal-500{% else %}bg-rose-500{% endif %}"></span></div>
-          <p class="mt-3 text-3xl font-semibold tracking-tighter text-zinc-950">{{ status_counts|get_item:value|default:0 }}</p>
-          <p class="mt-1 text-[9px] text-zinc-400">in selected period</p>
-        </a>
-      {% endfor %}
-    </section>
-
-    <section class="mt-6 grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-      <div class="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <p class="font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Performance snapshot</p>
-            <h2 class="mt-2 text-lg font-semibold tracking-tight text-zinc-900">Route performance</h2>
-          </div>
-          <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[9px] font-semibold text-emerald-800">{{ date_range|title }}</span>
-        </div>
-
-        <div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-            <p class="text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Delivery success</p>
-            <p class="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">{{ delivery_success_rate }}%</p>
-            <p class="mt-1 text-[10px] text-zinc-500">{{ delivered_count }} delivered / {{ status_counts.all|default:0 }} active records</p>
-          </div>
-          <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-            <p class="text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Exceptions</p>
-            <p class="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">{{ failed_count }}</p>
-            <p class="mt-1 text-[10px] text-zinc-500">Failed or exception shipments</p>
-          </div>
-          <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-            <p class="text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-400">In motion</p>
-            <p class="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">{{ active_count }}</p>
-            <p class="mt-1 text-[10px] text-zinc-500">Pending, picked up, in transit, and delivery runs</p>
-          </div>
-          <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-            <p class="text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Avg. transit</p>
-            <p class="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">{{ avg_transit_days }}d</p>
-            <p class="mt-1 text-[10px] text-zinc-500">Across completed deliveries</p>
-          </div>
-          <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-            <p class="text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Live tracking</p>
-            <p class="mt-2 text-2xl font-semibold tracking-tight text-zinc-900">{{ carrier_sync_count }}</p>
-            <p class="mt-1 text-[10px] text-zinc-500">Carrier status checks active</p>
-          </div>
-        </div>
-
-        <div class="mt-5 border-t border-zinc-200 pt-4">
-          <div class="mb-3 flex items-center justify-between gap-3 text-[10px] uppercase tracking-[0.12em] text-zinc-400">
-            <span>Route coverage</span>
-            <span class="font-semibold text-zinc-700">{{ route_coverage }}%</span>
-          </div>
-          <div class="mb-3 flex items-center justify-between gap-3 text-[10px] uppercase tracking-[0.12em] text-zinc-400">
-            <span>SLA risk</span>
-            <span class="font-semibold text-zinc-700">{{ sla_risk_count }} shipments</span>
-          </div>
-        <div class="mt-4">
-          <h3 class="text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Dispatch board</h3>
-          {% if dispatch_board %}
-            <div class="mt-3 space-y-2">
-              {% for route in dispatch_board %}
-                <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-                  <div class="flex items-center justify-between gap-2">
-                    <div>
-                      <div class="text-[11px] font-semibold text-zinc-800">{{ route.route_code|default:'Unassigned route' }}</div>
-                      <div class="mt-1 text-[10px] text-zinc-500">{{ route.driver_name|default:'Unassigned driver' }}</div>
-                    </div>
-                    <span class="inline-flex rounded-full bg-amber-50 px-2 py-1 text-[9px] font-medium text-amber-800">{{ route.dispatch_priority|default:'standard'|title }}</span>
-                  </div>
-                  <div class="mt-2 flex items-center justify-between text-[10px] text-zinc-500">
-                    <span>{{ route.total }} loads</span>
-                    <span>{{ route.in_progress }} in progress</span>
-                  </div>
-                  <div class="mt-2 h-2 overflow-hidden rounded-full bg-zinc-100">
-                    <div class="h-full rounded-full bg-emerald-500" style="width: {{ route.progress_pct }}%;"></div>
-                  </div>
-                  <div class="mt-2 text-[10px] text-zinc-500">{{ route.due_soon }} shipment(s) within SLA window</div>
-                </div>
-              {% endfor %}
-            </div>
-          {% else %}
-            <p class="mt-3 text-xs text-zinc-500">No route assignments in this range yet.</p>
-          {% endif %}
-        </div>
-          <h3 class="text-xs font-semibold uppercase tracking-[0.12em] text-zinc-400">Carrier performance</h3>
-          {% if carrier_summary %}
-            <div class="mt-3 space-y-2">
-              {% for carrier in carrier_summary %}
-                <div class="flex items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2">
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center justify-between gap-2 text-xs text-zinc-700">
-                      <span class="truncate font-medium">{{ carrier.carrier }}</span>
-                      <span class="text-[10px] text-zinc-400">{{ carrier.total }} shipments</span>
-                    </div>
-                    <div class="mt-2 h-2 overflow-hidden rounded-full bg-zinc-100">
-                      <div class="h-full rounded-full bg-emerald-500" style="width: {{ carrier.share_pct }}%;"></div>
-                    </div>
-                  </div>
-                  <div class="text-right text-[10px] text-zinc-500">
-                    <div>{{ carrier.delivered }} delivered</div>
-                    <div>{{ carrier.failed }} failed</div>
-                  </div>
-                </div>
-              {% endfor %}
-            </div>
-          {% else %}
-            <p class="mt-3 text-xs text-zinc-500">No carrier activity in this window yet.</p>
-          {% endif %}
-        </div>
-      </div>
-
-      <div class="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5">
-        <p class="font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Operations alerts</p>
-        <h2 class="mt-2 text-lg font-semibold tracking-tight text-zinc-900">Immediate follow-up</h2>
-        {% if alert_shipments %}
-          <div class="mt-4 space-y-3">
-            {% for shipment in alert_shipments %}
-              <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
-                <div class="flex items-start justify-between gap-3">
-                  <div>
-                    <div class="font-mono text-[11px] font-semibold text-zinc-800">{{ shipment.tracking_number }}</div>
-                    <div class="mt-1 text-xs text-zinc-600">{{ shipment.recipient_name }}</div>
-                  </div>
-                  <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[9px] font-medium {% if shipment.status == 'failed' %}bg-rose-50 text-rose-700{% else %}bg-emerald-50 text-emerald-700{% endif %}">
-                    <span class="h-1.5 w-1.5 rounded-full {% if shipment.status == 'failed' %}bg-rose-500{% else %}bg-emerald-500{% endif %}"></span>{{ shipment.get_status_display }}
-                  </span>
-                </div>
-                <div class="mt-2 text-[10px] text-zinc-500">{{ shipment.destination }} · {{ shipment.carrier }}</div>
-              </div>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="mt-5 rounded-lg border border-dashed border-zinc-200 bg-zinc-50 p-4 text-center text-xs text-zinc-500">
-            No operational alerts in the current filter. Everything looks stable.
-          </div>
-        {% endif %}
-      </div>
-    </section>
-
-    <section id="live-shipments" class="mt-6 overflow-hidden rounded-xl border border-zinc-200 bg-white">
-      <div class="flex flex-col justify-between gap-3 border-b border-zinc-200 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
-        <div><h2 class="text-sm font-semibold tracking-tight text-zinc-900">Live shipment console</h2><p class="mt-0.5 text-[10px] text-zinc-400">Latest fleet activity for the selected period</p></div>
-        <div class="flex flex-wrap items-center gap-2">
-          <form action="{% url 'shipments_list' %}" method="get" class="flex">
-            <label for="dashboard-search" class="sr-only">Search shipments</label><input id="dashboard-search" name="q" placeholder="Filter tracking, recipient, destination..." class="w-52 rounded-l-lg border border-r-0 border-zinc-200 px-3 py-2 text-[11px] outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 sm:w-64" />
-            <button class="rounded-r-lg border border-zinc-200 px-3 text-xs text-zinc-500 hover:bg-zinc-50">Search</button>
-          </form>
-          <div class="flex rounded-lg border border-zinc-200 p-0.5 text-[10px]"><span class="rounded-md bg-zinc-100 px-2.5 py-1.5 font-semibold text-zinc-800">Table</span><a href="{% url 'shipments_list' %}?view=map" class="px-2.5 py-1.5 text-zinc-500 hover:text-zinc-900">Live map</a></div>
-        </div>
-      </div>
-
-      {% if latest_shipments %}
-        <div class="overflow-x-auto">
-          <table class="w-full min-w-212.5 text-left">
-            <thead class="bg-zinc-50/80 text-[9px] font-semibold uppercase tracking-[0.12em] text-zinc-400"><tr><th class="px-5 py-3">Tracking ID</th><th class="px-4 py-3">Destination hub</th><th class="px-4 py-3">Carrier / fleet</th><th class="px-4 py-3">Stage</th><th class="px-4 py-3">ETA / update</th><th class="px-5 py-3 text-right">Actions</th></tr></thead>
-            <tbody class="divide-y divide-zinc-100">
-              {% for shipment in latest_shipments %}
-                <tr class="transition duration-200 hover:bg-zinc-50/70">
-                  <td class="px-5 py-3.5"><a href="{% url 'shipment_detail' shipment.pk %}" class="font-mono text-[11px] font-semibold text-zinc-800 hover:text-emerald-700">{{ shipment.tracking_number }}</a><p class="mt-0.5 text-[10px] text-zinc-400">{{ shipment.recipient_name }}</p></td>
-                  <td class="px-4 py-3.5 text-xs text-zinc-700">{{ shipment.destination }}</td>
-                  <td class="px-4 py-3.5 text-xs text-zinc-600">{{ shipment.carrier }}</td>
-                  <td class="px-4 py-3.5"><span class="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[9px] font-medium {% if shipment.status == 'in_transit' %}bg-indigo-50 text-indigo-700{% elif shipment.status == 'out_for_delivery' %}bg-emerald-50 text-emerald-700{% elif shipment.status == 'delivered' %}bg-teal-50 text-teal-700{% elif shipment.status == 'failed' %}bg-rose-50 text-rose-700{% elif shipment.status == 'picked_up' %}bg-sky-50 text-sky-700{% else %}bg-zinc-100 text-zinc-600{% endif %}"><span class="h-1.5 w-1.5 rounded-full {% if shipment.status == 'in_transit' %}bg-indigo-500{% elif shipment.status == 'out_for_delivery' %}bg-emerald-500{% elif shipment.status == 'delivered' %}bg-teal-500{% elif shipment.status == 'failed' %}bg-rose-500{% elif shipment.status == 'picked_up' %}bg-sky-500{% else %}bg-zinc-400{% endif %}"></span>{{ shipment.get_status_display }}</span></td>
-                  <td class="px-4 py-3.5 text-[10px] text-zinc-500">{% if shipment.estimated_delivery %}{{ shipment.estimated_delivery|date:'M d, H:i' }}{% else %}Updated {{ shipment.updated_at|date:'M d, H:i' }}{% endif %}</td>
-                  <td class="px-5 py-3.5 text-right"><a href="{% url 'shipment_detail' shipment.pk %}" class="text-[10px] font-semibold text-emerald-700 hover:text-emerald-800">View GPS →</a></td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 bg-zinc-50/70 px-4 py-3 text-[10px] text-zinc-500 sm:px-5"><span>Showing {{ latest_shipments|length }} recent shipments from {{ status_counts.all|default:0 }} in period</span><a href="{% url 'shipments_list' %}" class="font-semibold text-emerald-700 hover:text-emerald-800">Open shipments directory →</a></div>
-      {% else %}
-        <div class="mx-auto max-w-xl px-5 py-12 text-center">
-          <span class="relative mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-emerald-100 bg-emerald-50 text-emerald-700"><span class="absolute inset-0 rounded-2xl border border-emerald-300/60 animate-ping opacity-20"></span><svg class="relative h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h18v14H3zM3 7l3-4h12l3 4M8 12h8m-8 4h5"/></svg></span>
-          <h3 class="mt-5 text-lg font-semibold tracking-tight text-zinc-900">Ready to launch your first consignment?</h3>
-          <p class="mx-auto mt-2 max-w-md text-xs leading-5 text-zinc-500">Create a live delivery run or populate mock fleet data to explore your operations console.</p>
-          <div class="mt-5 flex flex-wrap justify-center gap-2">
-            <a href="{% url 'shipment_create' %}" class="rounded-lg bg-emerald-600 px-3.5 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700">+ Create first shipment</a>
-            <form method="post" action="{% url 'populate_demo_telemetry' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'dashboard' %}" /><button class="rounded-lg border border-zinc-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-50">⚡ Populate demo telemetry</button></form>
-          </div>
-        </div>
-      {% endif %}
-    </section>
-  </main>
+{% extends 'base.html' %}{% load static %}
+{% block body_class %}has-map{% endblock %}
+{% block head %}<script type="module" src="{% static 'js/depot.js' %}"></script>{% endblock %}
+{% block content %}{% csrf_token %}{{ map_data|json_script:"map-data" }}
+{% if not total %}
+<div class="wide empty"><h1>Nothing to move yet</h1><p>Add your first parcel, or fill the depot with sample ones to see how it works.</p><div class="row"><a class="btn" href="{% url 'shipment_create' %}">Add a parcel</a><form method="post" action="{% url 'populate_demo_telemetry' %}">{% csrf_token %}<button class="btn line">Fill with samples</button></form></div></div>
+{% endif %}
+<section class="desk" id="desk" data-map="{% static 'data/nigeria.json' %}" data-report="{% url 'road_report' %}" data-open="{% url 'road_open' 0 %}"{% if not total %} hidden{% endif %}>
+  <div class="sky"><div id="map"></div>
+    <div class="board" id="board"><h1 id="sum">{{ moving|length }} on the road</h1><p id="sub"></p></div>
+    <div class="tag" id="tag" hidden></div>
+    <p class="hint" id="hint" hidden>Tap the blocked road</p>
+  </div>
+  <div class="clockbar"><button type="button" id="play" aria-label="Play the next three days"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M7 4.500v15l13-7.500Z"/><path class="s" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button><label for="ahead"><output id="when">Now</output><input type="range" id="ahead" min="0" max="72" step="0.1" value="0" aria-label="Hours from now"></label><button type="button" class="btn pay" id="block">Report a road</button></div>
+  <form class="sheet" id="sheet" hidden><h2 id="sheet-name">Blocked road</h2><fieldset><legend>What happened?</legend>{% for k, v in kinds %}<label><input type="radio" name="kind" value="{{ k }}"{% if forloop.first %} checked{% endif %}><span>{{ v }}</span></label>{% endfor %}</fieldset><fieldset><legend>When will it open?</legend><label><input type="radio" name="hours" value="" checked><span>Nobody knows</span></label><label><input type="radio" name="hours" value="3"><span>3 hours</span></label><label><input type="radio" name="hours" value="12"><span>12 hours</span></label><label><input type="radio" name="hours" value="24"><span>Tomorrow</span></label></fieldset><div class="row"><button class="btn">Tell every driver</button><button type="button" class="btn line" id="cancel">Cancel</button></div></form>
+</section>
+{% if total %}
+<div class="wide cols">
+  <div>
+    <section id="did" class="card did" role="status" hidden><h2></h2><ol></ol></section>
+    <section id="reports" class="card roads"{% if not reports %} hidden{% endif %}><h2>Blocked roads</h2><ul></ul></section>
+    {% if attention %}<section class="card hot"><h2>Look at these first</h2><ul class="list">{% for s in attention %}<li><a href="{% url 'shipment_detail' s.pk %}"><b>{{ s.recipient_name }}</b><span>{% if s.where and s.where.state == 'stuck' or s.where and s.where.state == 'there' %}{{ s.where.say }}{% elif s.estimated_delivery and s.sla_due_at and s.estimated_delivery > s.sla_due_at %}Will be {{ s.sla_due_at|timesince:s.estimated_delivery }} late. Promised {{ s.sla_due_at|date:'l H:i' }}.{% else %}Promised for {{ s.sla_due_at|date:'l H:i' }} and not delivered.{% endif %}</span></a></li>{% endfor %}</ul></section>{% endif %}
+    <section class="card"><h2>On the road</h2><ul class="list" id="moving">{% for s in moving %}<li data-truck="{{ s.pk }}"><a href="{% url 'shipment_detail' s.pk %}"><b>{{ s.origin }} to {{ s.destination }}</b><span data-say>{{ s.where.say }}</span><span class="bar-line"><i style="width:{{ s.where.share }}%"></i></span></a></li>{% empty %}<li class="none">No truck is moving right now.</li>{% endfor %}</ul></section>
+  </div>
+  <div>
+    {% for g in together %}<section class="card ride"><h2>{{ g.shipments|length }} parcels can share a truck</h2><p>{{ g.from }}{% for c in g.stops %} <i>to</i> {{ c }}{% endfor %}. One truck drives <b>{{ g.km }} km</b>. Sent apart they need {{ g.apart }} km.</p><form method="post" action="{% url 'ride_together' %}">{% csrf_token %}{% for s in g.shipments %}<input type="hidden" name="shipment" value="{{ s.pk }}">{% endfor %}<button class="btn">Put them on one truck</button></form></section>{% endfor %}
+    <section class="card"><h2>The depot</h2><dl class="facts"><div><dt>Waiting to leave</dt><dd><a href="{% url 'shipments_list' %}?status=pending">{{ waiting }}</a></dd></div><div><dt>Out for delivery</dt><dd><a href="{% url 'shipments_list' %}?status=out_for_delivery">{{ counts.out_for_delivery|default:0 }}</a></dd></div><div><dt>Delivered</dt><dd><a href="{% url 'shipments_list' %}?status=delivered">{{ counts.delivered|default:0 }}</a></dd></div><div><dt>Failed</dt><dd><a href="{% url 'shipments_list' %}?status=failed">{{ counts.failed|default:0 }}</a></dd></div></dl>{% if finished %}<p class="soft">{{ delivered_share }}% of the {{ finished }} finished {% if finished == 1 %}parcel{% else %}parcels{% endif %} were delivered.</p>{% endif %}</section>
+    {% if failed %}<section class="card"><h2>Failed deliveries</h2><ul class="list">{% for s in failed %}<li><a href="{% url 'shipment_detail' s.pk %}"><b>{{ s.recipient_name }}</b><span>{{ s.get_failure_reason_display|lower|capfirst|default:'No reason given' }}</span></a></li>{% endfor %}</ul></section>{% endif %}
+  </div>
 </div>
+{% endif %}
 {% endblock %}

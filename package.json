@@ -1,18 +1,10 @@
 {
   "name": "logitrack",
   "private": true,
+  "type": "module",
   "scripts": {
-    "build:css": "npx @tailwindcss/cli -i ./static/src/input.css -o ./static/css/styles.css --minify",
-    "build:motion": "esbuild ./static/src/landing-motion.jsx --bundle --minify --format=iife --target=es2020 --outfile=./static/js/landing-motion.js"
+    "build": "esbuild static/src/landing.js static/src/depot.js static/src/track.js static/src/form.js --bundle --minify --splitting --format=esm --target=es2022 --outdir=static/js --chunk-names=map-[hash]",
+    "test": "python tests/parity/make.py && node --test tests/parity/check.mjs"
   },
-  "devDependencies": {
-    "@tailwindcss/cli": "^4.1.11",
-    "esbuild": "^0.28.2",
-    "tailwindcss": "^4.1.11"
-  },
-  "dependencies": {
-    "framer-motion": "^14.3.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  }
+  "devDependencies": { "esbuild": "^0.28.2", "three": "^0.188.0" }
 }

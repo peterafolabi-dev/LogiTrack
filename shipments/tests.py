@@ -30,26 +30,13 @@ class ShipmentWorkflowTests(TestCase):
             "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
         }
     )
-    def test_landing_navigation_targets_sections_and_dispatch_route(self):
+    def test_front_page_offers_the_game_the_planner_and_tracking(self):
         response = self.client.get(reverse("landing"))
 
-        self.assertEqual(response.status_code, 200)
-        for section_id in ("telemetry", "fleet-api", "docs", "enterprise"):
-            self.assertContains(response, f'id="{section_id}"')
-            self.assertContains(response, f'href="#{section_id}"')
-        self.assertContains(response, 'class="h-full scroll-smooth"')
-        self.assertContains(response, reverse("shipment_create"))
-        self.assertContains(response, "Generate API key")
-        self.assertContains(response, "04 / Enterprise architecture")
-        self.assertContains(response, "Mission-critical reliability for enterprise fleets.")
-        self.assertContains(response, "Dedicated Ingestion Clusters")
-        self.assertContains(response, "Compliance &amp; SOC 2")
-        self.assertContains(response, "Custom WMS / ERP Connectors")
-        self.assertContains(response, "Schedule Architecture Review")
-        self.assertContains(response, "05 / Operations")
-        self.assertContains(response, "Launch Dispatch Console")
-        self.assertContains(response, "View Live Demo")
-        self.assertContains(response, "hidden items-center gap-2 rounded-lg bg-emerald-400")
+        self.assertContains(response, "Flood any road. It still gets there.")
+        self.assertContains(response, 'id="play"')
+        self.assertContains(response, "<option selected>Port Harcourt</option>", html=True)
+        self.assertContains(response, reverse("public_tracking"))
 
     def test_valid_transition_sequence(self):
         shipment = Shipment.objects.create(
@@ -83,7 +70,7 @@ class ShipmentWorkflowTests(TestCase):
         with self.assertRaises(Exception):
             shipment.transition_to("delivered", location="Final stop", note="Not allowed yet")
 
-    def test_carrier_sync_service_updates_tracking_status(self):
+    def test_carrier_sync_without_a_key_changes_nothing(self):
         business = self.user.profile.get_or_create_business()
         business.carrier_provider = "fedex"
         business.carrier_sync_enabled = True
@@ -103,11 +90,10 @@ class ShipmentWorkflowTests(TestCase):
 
         result = shipment.sync_carrier_status()
 
-        self.assertTrue(result["updated"])
-        self.assertIn(result["carrier_status"], {"picked_up", "in_transit", "out_for_delivery", "delivered"})
+        self.assertFalse(result["updated"])
         shipment.refresh_from_db()
-        self.assertIn(shipment.carrier_status, {"picked_up", "in_transit", "out_for_delivery", "delivered"})
-        self.assertIsNotNone(shipment.carrier_last_sync_at)
+        self.assertEqual(shipment.carrier_status, "pending")
+        self.assertIsNone(shipment.carrier_last_sync_at)
         self.assertEqual(CarrierSyncService.provider_key(business.carrier_provider), "fedex")
 
     def test_terminal_status_cannot_transition(self):
@@ -173,7 +159,7 @@ class ShipmentWorkflowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.context["shipment"])
-        self.assertContains(response, "No shipment found.")
+        self.assertContains(response, "No parcel has the number UNKNOWN-123")
 
     @override_settings(
         STORAGES={
@@ -252,7 +238,7 @@ class ShipmentWorkflowTests(TestCase):
             "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
         }
     )
-    def test_demo_telemetry_populates_only_current_users_fleet(self):
+    def test_sample_shipments_fill_only_current_users_fleet(self):
         other_user = get_user_model().objects.create_user(username="other")
         self.client.force_login(self.user)
         response = self.client.post(
@@ -261,9 +247,8 @@ class ShipmentWorkflowTests(TestCase):
         )
 
         self.assertRedirects(response, reverse("dashboard"))
-        self.assertEqual(Shipment.objects.filter(user=self.user).count(), 6)
+        self.assertEqual(Shipment.objects.filter(user=self.user).count(), 16)
         self.assertEqual(Shipment.objects.filter(user=other_user).count(), 0)
-        self.assertEqual(Shipment.objects.filter(user=self.user, carrier="FedEx").count(), 2)
 
     def test_manifest_export_is_scoped_to_current_user(self):
         Shipment.objects.create(
@@ -293,8 +278,7 @@ class ShipmentWorkflowTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse("shipment_create"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Create New Consignment")
-        self.assertContains(response, "Consignment Preview")
+        self.assertContains(response, "Where is it going?")
 
         response = self.client.post(
             reverse("shipment_create"),
@@ -358,11 +342,8 @@ class ShipmentWorkflowTests(TestCase):
         response = self.client.get(reverse("dashboard"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Route performance")
-        self.assertContains(response, "Carrier performance")
-        self.assertContains(response, "Immediate follow-up")
-        self.assertContains(response, "Delivery success")
-        self.assertContains(response, "50.0%")
+        self.assertContains(response, "50% of the 2 finished parcels were delivered.")
+        self.assertContains(response, "Failed deliveries")
 
     @override_settings(
         STORAGES={
@@ -518,9 +499,9 @@ class EnterpriseSupplyChainTests(TestCase):
         response = self.client.get(reverse("shipment_detail", args=[self.shipment_a.pk]))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Recipient delivery choices")
+        self.assertContains(response, "What the customer asked for")
         self.assertContains(response, "Leave at the side entrance.")
-        self.assertContains(response, "Review and update the ETA if approved.")
+        self.assertContains(response, "They want it on")
 
     def test_delivery_pin_generation_and_verification(self):
         """Ensures 4-digit PIN is generated, hashed, and required for delivery."""
@@ -808,12 +789,12 @@ class ShipmentImportTests(TestCase):
 
         detail_response = self.client.get(reverse("shipment_import_detail", args=[batch.pk]))
         self.assertEqual(detail_response.status_code, 200)
-        self.assertContains(detail_response, "Manifest review")
+        self.assertContains(detail_response, "Queued for validation")
         self.assertNotContains(detail_response, "Retry failed rows")
 
         upload_response = self.client.get(reverse("shipment_import_create"))
         self.assertEqual(upload_response.status_code, 200)
-        self.assertContains(upload_response, "Download template")
+        self.assertContains(upload_response, "Download the template")
 
         template_response = self.client.get(reverse("shipment_import_template"))
         self.assertEqual(template_response.status_code, 200)

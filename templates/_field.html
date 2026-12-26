@@ -1,0 +1,1 @@
+<div class="field{% if f.errors %} bad{% endif %}"><label for="{{ f.id_for_label }}">{{ label|default:f.label }}{% if not f.field.required and not hide_optional %} <small>if you want</small>{% endif %}</label>{{ f }}{% if help %}<p class="help">{{ help }}</p>{% endif %}{% for e in f.errors %}<p class="err">{{ e }}</p>{% endfor %}</div>

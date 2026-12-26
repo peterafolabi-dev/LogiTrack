@@ -83,9 +83,9 @@ class Profile(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile")
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="profiles", null=True, blank=True)
     business_name = models.CharField(max_length=120, blank=True, default="")
-    timezone = models.CharField(max_length=64, default="UTC")
-    distance_unit = models.CharField(max_length=12, default="miles")
-    currency = models.CharField(max_length=3, default="USD")
+    timezone = models.CharField(max_length=64, default="Africa/Lagos")
+    distance_unit = models.CharField(max_length=12, default="kilometers")
+    currency = models.CharField(max_length=3, default="NGN")
     webhook_url = models.URLField(blank=True, default="")
     webhook_secret = models.CharField(max_length=64, blank=True)
     webhook_events = models.JSONField(default=list, blank=True)
@@ -144,6 +144,8 @@ class Shipment(models.Model):
     sla_due_at = models.DateTimeField(null=True, blank=True)
     estimated_delivery = models.DateTimeField(null=True, blank=True)
     description = models.TextField(blank=True)
+    # The trip as the road brain sees it. See shipments/services/roads.py. Empty until the truck leaves.
+    journey = models.JSONField(null=True, blank=True)
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default="pending")
 
     # Electronic Proof of Delivery (ePoD) Assets & Telemetry
@@ -281,6 +283,10 @@ class Shipment(models.Model):
         with transaction.atomic():
             self.status = status
             update_fields = ["status", "updated_at"]
+            if status == "in_transit":
+                from .services import journeys
+                if journeys.begin(self):
+                    update_fields += ["journey", "estimated_delivery"]
 
             if recipient_signature:
                 self.recipient_signature = recipient_signature
@@ -358,6 +364,32 @@ class Shipment(models.Model):
             )
 
         return self
+
+
+class RoadReport(models.Model):
+    """A road somebody says cannot be used. Every truck of the business plans around it until it opens."""
+    KINDS = [("flood", "Flood"), ("crash", "Accident"), ("broken", "Broken-down trailer"), ("bad", "Road washed out"), ("closed", "Road closed")]
+
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="road_reports")
+    reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    road = models.PositiveIntegerField()  # its place in shipments/data/nigeria.json
+    spot = models.FloatField()  # how far along that road, 0 to 1
+    near = models.CharField(max_length=60)
+    kind = models.CharField(max_length=12, choices=KINDS, default="flood")
+    opens_at = models.DateTimeField(null=True, blank=True)  # empty means nobody knows
+    opened_at = models.DateTimeField(null=True, blank=True)  # somebody said it is open again
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} near {self.near}"
+
+    @classmethod
+    def open_now(cls, business, now=None):
+        now = now or timezone.now()
+        return cls.objects.filter(business=business, opened_at__isnull=True).filter(models.Q(opens_at__isnull=True) | models.Q(opens_at__gt=now))
 
 
 class DeliveryPreferenceRequest(models.Model):

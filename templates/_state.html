@@ -1,0 +1,1 @@
+<span class="state {{ s.status }}">{% if s.status == 'pending' %}Waiting{% elif s.status == 'picked_up' %}Picked up{% elif s.status == 'in_transit' %}On the road{% elif s.status == 'out_for_delivery' %}Out for delivery{% elif s.status == 'delivered' %}Delivered{% else %}Failed{% endif %}</span>

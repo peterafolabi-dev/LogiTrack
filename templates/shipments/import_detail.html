@@ -1,70 +1,8 @@
 {% extends 'base.html' %}
-
-{% block title %}Import #{{ batch.pk }} | LogiTrack{% endblock %}
-{% block content %}
-<div class="space-y-6">
-  <header class="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-5 sm:flex-row sm:items-end">
-    <div>
-      <p class="font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Shipments / Intake / Import #{{ batch.pk }}</p>
-      <h1 class="mt-2 text-3xl font-semibold tracking-tighter text-zinc-950">Manifest review</h1>
-      <p class="mt-1 text-xs text-zinc-500">Created {{ batch.created_at|date:'M d, Y H:i' }}</p>
-    </div>
-    <a href="{% url 'shipment_import_create' %}" class="rounded-lg border border-zinc-200 bg-white px-3.5 py-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50">New import</a>
-  </header>
-
-  <section class="rounded-xl border border-zinc-200 bg-white p-5 sm:p-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <p class="text-xs font-semibold uppercase tracking-wide text-zinc-400">Import status</p>
-        <p class="mt-1 text-lg font-semibold text-zinc-900">{{ batch.get_status_display }}</p>
-        {% if batch.error_message %}<p class="mt-2 max-w-2xl text-xs text-rose-700">{{ batch.error_message }}</p>{% endif %}
-      </div>
-      <div class="flex flex-wrap gap-2">
-        {% if batch.status == 'ready' and batch.valid_rows %}
-          <form method="post">{% csrf_token %}<input type="hidden" name="action" value="confirm" /><button type="submit" class="rounded-lg bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-zinc-800">Create {{ batch.valid_rows }} shipments</button></form>
-        {% endif %}
-        {% if batch.status == 'completed_with_errors' or batch.status == 'failed' %}
-          {% if retryable_rows %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="retry_failed" /><button type="submit" class="rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50">Retry failed rows</button></form>{% endif %}
-        {% endif %}
-      </div>
-    </div>
-    <dl class="mt-5 grid grid-cols-2 gap-3 border-t border-zinc-100 pt-4 sm:grid-cols-4">
-      <div><dt class="text-[10px] uppercase tracking-wide text-zinc-400">Rows</dt><dd class="mt-1 font-mono text-sm font-semibold text-zinc-900">{{ batch.total_rows }}</dd></div>
-      <div><dt class="text-[10px] uppercase tracking-wide text-zinc-400">Valid at preview</dt><dd class="mt-1 font-mono text-sm font-semibold text-emerald-700">{{ batch.valid_rows }}</dd></div>
-      <div><dt class="text-[10px] uppercase tracking-wide text-zinc-400">Created</dt><dd class="mt-1 font-mono text-sm font-semibold text-zinc-900">{{ batch.imported_rows }}</dd></div>
-      <div><dt class="text-[10px] uppercase tracking-wide text-zinc-400">Errors</dt><dd class="mt-1 font-mono text-sm font-semibold {% if batch.failed_rows %}text-rose-700{% else %}text-zinc-900{% endif %}">{{ batch.failed_rows }}</dd></div>
-    </dl>
-  </section>
-
-  <section class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-    <header class="border-b border-zinc-100 px-5 py-4"><h2 class="text-sm font-semibold text-zinc-900">Row results</h2><p class="mt-1 text-xs text-zinc-500">Rows with validation errors will not be created.</p></header>
-    {% if page_obj %}
-      <div class="overflow-x-auto">
-        <table class="w-full min-w-212.5 text-left text-xs">
-          <thead class="border-b border-zinc-200 bg-zinc-50 text-[9px] font-semibold uppercase tracking-wide text-zinc-400"><tr><th class="px-4 py-3">CSV row</th><th class="px-3 py-3">Customer reference</th><th class="px-3 py-3">Recipient</th><th class="px-3 py-3">Destination</th><th class="px-3 py-3">Status</th><th class="px-4 py-3">Result</th></tr></thead>
-          <tbody class="divide-y divide-zinc-100">
-            {% for row in page_obj %}
-              <tr>
-                <td class="px-4 py-3 font-mono text-zinc-500">{{ row.row_number }}</td>
-                <td class="px-3 py-3 font-mono text-zinc-600">{{ row.payload.customer_reference|default:'—' }}</td>
-                <td class="px-3 py-3 text-zinc-800">{{ row.payload.recipient_name|default:'—' }}</td>
-                <td class="px-3 py-3 text-zinc-600">{{ row.payload.destination|default:'—' }}</td>
-                <td class="px-3 py-3"><span class="rounded-full px-2 py-1 text-[10px] {% if row.status == 'imported' %}bg-emerald-50 text-emerald-800{% elif row.status == 'invalid' or row.status == 'failed' %}bg-rose-50 text-rose-700{% else %}bg-zinc-100 text-zinc-600{% endif %}">{{ row.get_status_display }}</span></td>
-                <td class="px-4 py-3 text-[10px] text-rose-700">{% if row.error_message %}{{ row.error_message }}{% elif row.shipment_id %}<a href="{% url 'shipment_detail' row.shipment_id %}" class="font-semibold text-emerald-800 underline underline-offset-2">{{ row.shipment.tracking_number }}</a>{% else %}<span class="text-zinc-400">Awaiting confirmation</span>{% endif %}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% if page_obj.paginator.num_pages > 1 %}
-        <footer class="flex items-center justify-between border-t border-zinc-100 px-4 py-3 text-xs text-zinc-500">
-          <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
-          <div class="flex gap-2">{% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}" class="rounded border border-zinc-200 px-2.5 py-1.5">Previous</a>{% endif %}{% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}" class="rounded border border-zinc-200 px-2.5 py-1.5">Next</a>{% endif %}</div>
-        </footer>
-      {% endif %}
-    {% else %}
-      <p class="px-5 py-8 text-center text-xs text-zinc-500">Rows will appear when background validation completes.</p>
-    {% endif %}
-  </section>
-</div>
-{% endblock %}
+{% block content %}<div class="wide"><div class="title"><h1>{% if batch.status == 'ready' %}{{ batch.valid_rows }} of {{ batch.total_rows }} rows are good{% elif batch.status == 'completed' %}{{ batch.imported_rows }} parcel{{ batch.imported_rows|pluralize }} added{% else %}{{ batch.get_status_display }}{% endif %}</h1><div class="row">
+{% if batch.status == 'ready' and batch.valid_rows %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="confirm"><button class="btn">Add {{ batch.valid_rows }} parcel{{ batch.valid_rows|pluralize }}</button></form>{% endif %}
+{% if batch.status == 'completed_with_errors' or batch.status == 'failed' %}{% if retryable_rows %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="retry_failed"><button class="btn">Try the failed rows again</button></form>{% endif %}{% endif %}<a class="btn line" href="{% url 'shipment_import_create' %}">Another file</a></div></div>
+{% if batch.error_message %}<p class="err">{{ batch.error_message }}</p>{% endif %}
+{% if page_obj.object_list %}<div class="scroll"><table><thead><tr><th>Row</th><th>For</th><th>To</th><th>Reference</th><th>Result</th></tr></thead><tbody>{% for row in page_obj %}<tr><td>{{ row.row_number }}</td><td>{{ row.payload.recipient_name|default:'missing' }}</td><td>{{ row.payload.destination|default:'missing' }}</td><td>{{ row.payload.customer_reference }}</td><td>{% if row.error_message %}<span class="err">{{ row.error_message }}</span>{% elif row.shipment_id %}<a href="{% url 'shipment_detail' row.shipment_id %}">{{ row.shipment.tracking_number }}</a>{% else %}Ready to add{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% if page_obj.paginator.num_pages > 1 %}<nav class="pages" aria-label="Pages">{% if page_obj.has_previous %}<a class="btn line" href="?page={{ page_obj.previous_page_number }}">Back</a>{% endif %}<span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>{% if page_obj.has_next %}<a class="btn line" href="?page={{ page_obj.next_page_number }}">Next</a>{% endif %}</nav>{% endif %}
+{% else %}<p>Still checking. Reload the page in a moment.</p>{% endif %}</div>{% endblock %}

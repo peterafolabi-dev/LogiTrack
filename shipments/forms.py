@@ -53,17 +53,6 @@ class DeliveryPreferenceForm(forms.Form):
         widget=forms.DateInput(attrs={"type": "date"}),
     )
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["delivery_instructions"].widget.attrs["class"] = (
-            "mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 "
-            "text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
-        )
-        self.fields["requested_delivery_date"].widget.attrs["class"] = (
-            "mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 "
-            "text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
-        )
-
     def clean_requested_delivery_date(self):
         requested_date = self.cleaned_data.get("requested_delivery_date")
         if requested_date:
@@ -83,16 +72,10 @@ class DeliveryPreferenceForm(forms.Form):
 
 class ProfileSettingsForm(forms.ModelForm):
     timezone = forms.ChoiceField(
-        choices=[
-            ("UTC", "UTC"),
-            ("America/Chicago", "America/Chicago (CST)"),
-            ("America/New_York", "America/New_York (EST)"),
-            ("America/Los_Angeles", "America/Los_Angeles (PST)"),
-            ("Europe/London", "Europe/London (GMT)"),
-        ]
+        choices=[("Africa/Lagos", "Nigeria"), ("UTC", "UTC"), ("Europe/London", "London"), ("America/New_York", "New York"), ("America/Chicago", "Chicago")]
     )
-    distance_unit = forms.ChoiceField(choices=[("miles", "Miles (Imperial)"), ("kilometers", "Kilometers (Metric)")])
-    currency = forms.ChoiceField(choices=[("USD", "USD — US Dollar"), ("EUR", "EUR — Euro"), ("GBP", "GBP — Pound Sterling")])
+    distance_unit = forms.ChoiceField(choices=[("kilometers", "Kilometres"), ("miles", "Miles")])
+    currency = forms.ChoiceField(choices=[("NGN", "Naira"), ("USD", "US dollar"), ("EUR", "Euro"), ("GBP", "Pound")])
     carrier_provider = forms.ChoiceField(
         choices=[
             ("manual", "Manual / In-house"),
@@ -204,7 +187,7 @@ class SignUpForm(forms.Form):
 class ShipmentForm(forms.ModelForm):
     carrier = forms.ChoiceField(
         choices=[
-            ("In-house fleet", "In-House Fleet"),
+            ("In-house fleet", "Our own trucks"),
             ("FedEx Express", "FedEx Express"),
             ("DHL Global", "DHL Global"),
             ("UPS Freight", "UPS Freight"),
@@ -238,18 +221,18 @@ class ShipmentForm(forms.ModelForm):
             "description",
         ]
         widgets = {
-            "recipient_name": forms.TextInput(attrs={"placeholder": "Recipient name"}),
-            "recipient_phone": forms.TextInput(attrs={"placeholder": "+1 (555) 123-4567"}),
-            "origin": forms.TextInput(attrs={"placeholder": "Hub 04 — Chicago, IL"}),
-            "destination": forms.TextInput(attrs={"placeholder": "Delivery address"}),
-            "carrier_tracking_number": forms.TextInput(attrs={"placeholder": "Carrier tracking / AWB"}),
-            "route_code": forms.TextInput(attrs={"placeholder": "R-204"}),
+            "recipient_name": forms.TextInput(attrs={"placeholder": "Who it is for"}),
+            "recipient_phone": forms.TextInput(attrs={"placeholder": "0803 123 4567"}),
+            "origin": forms.TextInput(attrs={"placeholder": "12 Allen Avenue, Ikeja, Lagos"}),
+            "destination": forms.TextInput(attrs={"placeholder": "Zoo Road, Kano"}),
+            "carrier_tracking_number": forms.TextInput(attrs={"placeholder": "Their tracking number"}),
+            "route_code": forms.TextInput(attrs={"placeholder": "Truck 3"}),
             "driver_name": forms.TextInput(attrs={"placeholder": "Driver name"}),
             "dispatch_window_start": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
             "dispatch_window_end": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
             "sla_due_at": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
             "estimated_delivery": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
-            "description": forms.Textarea(attrs={"rows": 4, "placeholder": "Special instructions, gate codes, or handling notes"}),
+            "description": forms.Textarea(attrs={"rows": 4, "placeholder": "What is inside, and anything the driver should know"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -265,22 +248,16 @@ class ShipmentForm(forms.ModelForm):
         if self.instance and not self.instance.dispatch_priority:
             self.instance.dispatch_priority = "standard"
 
-        for field in self.fields.values():
-            field.widget.attrs.setdefault(
-                "class",
-                "w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition duration-200 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900",
-            )
-        self.fields["description"].widget.attrs["class"] += " resize-y"
 
 
 class ShipmentStatusForm(forms.ModelForm):
     delivery_pin = forms.CharField(
         required=False,
         max_length=10,
-        widget=forms.TextInput(attrs={"placeholder": "Enter 4-digit recipient PIN", "maxlength": "4"}),
+        widget=forms.TextInput(attrs={"placeholder": "0000", "maxlength": "4"}),
     )
     failure_reason = forms.ChoiceField(
-        choices=[("", "-- Select Failure Reason --")] + FAILURE_REASON_CHOICES,
+        choices=[("", "Pick a reason")] + FAILURE_REASON_CHOICES,
         required=False,
     )
     recipient_signature_data = forms.CharField(
@@ -316,8 +293,8 @@ class ShipmentStatusForm(forms.ModelForm):
             "delivery_lng",
         ]
         widgets = {
-            "location": forms.TextInput(attrs={"placeholder": "Current terminal / checkpoint"}),
-            "note": forms.Textarea(attrs={"rows": 3, "placeholder": "Status update details or driver notes"}),
+            "location": forms.TextInput(attrs={"placeholder": "Lokoja"}),
+            "note": forms.Textarea(attrs={"rows": 3, "placeholder": "What happened"}),
         }
 
     def __init__(self, shipment, *args, **kwargs):
@@ -326,10 +303,6 @@ class ShipmentStatusForm(forms.ModelForm):
         valid = shipment.get_next_statuses()
         self.fields["status"].choices = [(choice, label) for choice, label in STATUS_CHOICES if choice in valid]
 
-        base_class = "w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition duration-200 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900"
-        for name, field in self.fields.items():
-            if not isinstance(field.widget, forms.HiddenInput) and not isinstance(field.widget, forms.FileInput):
-                field.widget.attrs.setdefault("class", base_class)
 
     def clean_status(self):
         status = self.cleaned_data["status"]

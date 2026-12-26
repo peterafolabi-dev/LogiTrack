@@ -1,108 +1,61 @@
 # LogiTrack
 
-LogiTrack is a premium shipment tracking platform for small delivery businesses.
+**Flood any road. The parcel still gets there.**
 
-**Live demo:** [logitrack-demo-kappa.vercel.app](https://logitrack-demo-kappa.vercel.app). Sign in as `demo` / `demo12345`.
-The demo runs in *demo mode*: no Postgres, Redis or S3 needed, background jobs run inline, and the
-data is rebuilt from `seed_demo` whenever the server cold-starts. A full production setup
-(Postgres, Redis worker, S3/R2 storage) is described in `render.yaml`.
+A dispatch desk for small Nigerian delivery companies, built on a 3D map of the country's real main roads.
+Report a flood once and every truck heading for it finds another way, every arrival time changes, and customers are told.
 
-## Local development
+**Live:** [logitrack-demo-kappa.vercel.app](https://logitrack-demo-kappa.vercel.app). Press **Open the sample depot**, no account needed.
 
-1. Create and activate a virtual environment.
-2. Install dependencies:
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
-3. Copy `.env.example` to `.env` and adjust values if needed.
-4. Run migrations:
-   ```bash
-   python manage.py migrate
-   ```
-5. Seed demo data:
-   ```bash
-   python manage.py seed_demo
-   ```
-6. Start the app:
-   ```bash
-   python manage.py runserver
-   ```
-7. Start a Celery worker in another terminal for background jobs:
-   ```bash
-   celery -A logitrack worker --loglevel=info
-   ```
+![LogiTrack](static/img/share.jpg)
 
-### Bulk shipment intake
+## What it does
 
-Open **Shipments → Import CSV**, download the provided template, upload the
-completed manifest, review row-level validation, and confirm valid rows. Imports
-run through Celery and are limited to 5 MB and 5,000 data rows per file. Required
-columns are `recipient_name`, `recipient_phone`, `origin`, and `destination`;
-optional columns are `customer_reference`, `recipient_email`, `carrier`,
-`estimated_delivery`, and `description`. Use ISO date/time values for
-`estimated_delivery`. A non-empty
-`customer_reference` is unique within the business and serves as the import
-idempotency key. Invalid rows are excluded, and transiently failed rows can be
-retried from the import results page.
+| | |
+|---|---|
+| **The game** | On the front page, try to stop the yellow truck from reaching Maiduguri. The fewest floods needed is worked out with max-flow min-cut, so the site always knows the best possible score. |
+| **Road reports** | Tap a road and say what happened. Each driver turns back, goes round, or waits, whichever arrives first. |
+| **Time slider** | Drag up to three days ahead and see where every truck will be. |
+| **Leave by** | Give a promised time and it works backwards to the latest departure that keeps it. |
+| **Share a truck** | Finds waiting parcels on the same way and shows the kilometres saved. |
+| **Customer page** | The road as a strip: every town, every night parked, the arrival time. |
+| Also | Label scanning, CSV import with row checks, PIN + signature + photo on delivery, signed webhooks, emails. |
 
-### Recipient delivery choices
+## How the road brain works
 
-Add a recipient email to a shipment or include `recipient_email` in an import.
-When dispatch moves that shipment to **Out for Delivery**, LogiTrack queues an
-email containing a one-time link to submit drop-off instructions or request a
-delivery date within the next 30 days. The link expires after seven days. Date
-changes remain requests for dispatch to review; they do not automatically change
-the shipment ETA. Submitted preferences appear on the tenant-scoped shipment
-detail page. Local development uses the console email backend by default.
+`shipments/services/roads.py`, about 400 lines and no routing library.
 
-For production email, configure `PUBLIC_BASE_URL` to the public HTTPS origin,
-`EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`, `EMAIL_HOST`,
-`EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and the appropriate
-`EMAIL_USE_TLS` or `EMAIL_USE_SSL`. Configure these in Render for the web service;
-the blueprint shares them with the Celery worker. Without SMTP credentials,
-delivery invitations cannot reach recipients.
+- **The map.** `tools/build_map.py` turns [Natural Earth](https://www.naturalearthdata.com/) lines (public domain) into a network: it cuts lines where they cross, joins ends that nearly touch, and puts 75 towns on it. Three missing highways are added by hand. Trip lengths come out within 12% of the real ones and a test keeps it that way.
+- **Time, not distance.** Dijkstra runs on arrival times. Drivers park from 20:00 to 05:00, and a road that opens at 14:00 can be worth waiting for, so the best road depends on when you reach it.
+- **Trucks never jump.** A trip is a list of road pieces plus (time, km) points. When a road closes, the driven part is kept and only the rest is planned again, even from the middle of a road.
+- **Two copies that must agree.** The browser has the same brain in `static/src/engine.js` so the game answers at once. `tests/parity` compares them on 60 random trips with floods.
 
-### Carrier sync & live tracking
+## Honest limits
 
-Carrier sync is configured through the workspace settings page and supports FedEx,
-UPS, and DHL provider keys. Add credentials to `.env` for `FEDEX_API_KEY`,
-`UPS_API_KEY`, and/or `DHL_API_KEY` to enable live tracking pulls. If these API
-keys are not configured, LogiTrack automatically falls back to a deterministic
-status model so the dashboard and sync workflow remain operational in local or
-staging environments.
+- Positions are worked out from departure time, road length and driver check-ins. **There is no GPS.**
+- The map has main roads only and no live traffic. Speeds are averages: 70, 55 and 40 km/h.
+- The live demo has no permanent database. It resets every few hours and does not send email.
 
-### Media storage
+## Run it
 
-Local development uses `MEDIA_ROOT` when `DEBUG=1` and `USE_S3=0`. Production
-requires a private S3-compatible bucket; startup fails if `DEBUG=0` and no bucket
-is configured. Set `USE_S3=1`, `AWS_STORAGE_BUCKET_NAME`,
-`AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. For AWS S3, set
-`AWS_S3_REGION_NAME` to the bucket's region and leave `AWS_S3_ENDPOINT_URL` empty.
-For Cloudflare R2, set `AWS_S3_REGION_NAME=auto` and
-`AWS_S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com`.
-The Render blueprint passes these settings to the web and Celery worker services;
-add the bucket name and credentials in the Render environment before deploying.
-Proof-of-delivery objects are private and signed links expire after five minutes.
+```bash
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_demo      # sign in as demo / demo12345
+python manage.py runserver
+```
 
-Login with the demo account:
-- Username: `demo`
-- Password: `demo12345`
+The built scripts are in the repository. To change the map or the pages' scripts: `npm install`, edit `static/src`, `npm run build`.
 
-## Deploy to Render
+```bash
+python manage.py test    # server
+npm test                 # browser brain against server brain
+```
 
-1. Push this repository to GitHub.
-2. Create a new Render web service connected to the repo.
-3. Render will pick up `render.yaml` and run `build.sh`.
-4. Set the required environment variables in the Render dashboard.
+Production needs Postgres, Redis with a Celery worker (`celery -A logitrack worker`) and S3 or R2 storage for signatures and photos.
+`render.yaml` describes it and `.env.example` lists the settings. Photos and signatures are private; their links last five minutes.
 
-## Manual animation verification
+## Built with
 
-Browsers and device sizes checked:
-- Chrome desktop, 1440x900
-- Chrome mobile emulation, iPhone 12 viewport
-- Firefox desktop, 1280x720
-
-## Notes
-
-- Public tracking pages intentionally expose only safe shipment information.
-- Status transitions are validated server-side and in the shipment form.
+Django, Celery, three.js, esbuild. Letters: [Overpass](https://overpassfont.org/), the open relative of the lettering on road signs.
+Hills: NASA elevation data through three-globe.

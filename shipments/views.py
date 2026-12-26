@@ -16,6 +16,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 from django_ratelimit.decorators import ratelimit
 from django.db import connection
@@ -33,17 +34,57 @@ from .forms import (
 from .models import (
     Business,
     DeliveryPreferenceRequest,
+    RoadReport,
     Shipment,
     ShipmentImportBatch,
     StatusUpdate,
     WebhookDeliveryLog,
     STATUS_CHOICES,
 )
+from .services import journeys, roads
 from .services.labels import generate_thermal_label_pdf
+
+ON_THE_WAY = ["pending", "picked_up", "in_transit", "out_for_delivery"]
+
+
+def truck(shipment, private=True):
+    """One moving shipment for the map. The public tracking page leaves out names and phone numbers."""
+    out = {"id": shipment.pk, "tn": shipment.tracking_number, "j": shipment.journey, "late": journeys.is_late(shipment)}
+    if private:
+        out.update(who=shipment.recipient_name, driver=shipment.driver_name, url=reverse("shipment_detail", args=[shipment.pk]),
+                   due=shipment.sla_due_at.timestamp() if shipment.sla_due_at else None)
+    return out
+
+
+def report_json(report):
+    return {"id": report.pk, "road": report.road, "f": report.spot, "kind": report.kind, "name": str(report),
+            "until": report.opens_at.timestamp() if report.opens_at else None}
+
+
+def map_data(business):
+    moving = Shipment.objects.filter(business=business, status="in_transit", journey__isnull=False).order_by("pk")
+    return {"trucks": [truck(s) for s in moving], "reports": [report_json(r) for r in RoadReport.open_now(business)]}
 
 
 def landing(request):
-    return render(request, "landing.html")
+    return render(request, "landing.html", {"towns": sorted(roads.net().city)})
+
+
+@require_POST
+def enter_demo(request):
+    """Signs a visitor in to the shared sample depot. Its trucks are put back in place every few hours."""
+    if not (settings.DEMO_MODE or settings.DEBUG):
+        raise Http404
+    from django.contrib.auth import get_user_model
+
+    from .management.commands.seed_demo import base_time, refresh
+
+    user = get_object_or_404(get_user_model(), username="demo")
+    first = Shipment.objects.filter(business=user.profile.get_or_create_business(), pk=1).first()
+    if not first or not first.journey or timezone.localtime(first.updated_at) < base_time():
+        refresh(user)
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    return redirect("dashboard")
 
 
 def system_status(request):
@@ -54,6 +95,9 @@ def system_status(request):
         services["Database"] = True
     except Exception:
         pass
+    if settings.CELERY_TASK_ALWAYS_EAGER:
+        services["Background queue"] = True  # jobs run at once, inside the request
+        return render(request, "status.html", {"services": services, "all_operational": all(services.values())})
     try:
         redis.Redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1).ping()
         services["Background queue"] = True
@@ -90,7 +134,7 @@ def login_view(request):
             login(request, user)
             request.session.set_expiry(60 * 60 * 24 * 30 if request.POST.get("remember_device") else 0)
             return redirect("dashboard")
-        messages.error(request, "Invalid username or password.")
+        messages.error(request, "Wrong name or password.")
     return render(request, "auth/login.html")
 
 
@@ -103,105 +147,89 @@ def logout_view(request):
 @login_required
 def dashboard(request):
     business = request.user.profile.get_or_create_business()
-    queryset = Shipment.objects.filter(business=business)
-    date_range = request.GET.get("range", "24h")
-    if date_range == "today":
-        queryset = queryset.filter(created_at__date=timezone.localdate())
-    elif date_range == "24h":
-        queryset = queryset.filter(created_at__gte=timezone.now() - timezone.timedelta(hours=24))
+    mine = Shipment.objects.filter(business=business)
+    counts = {row["status"]: row["total"] for row in mine.values("status").annotate(total=Count("id"))}
+    now, moving, attention = timezone.now(), [], []
+    for s in mine.filter(status__in=ON_THE_WAY).order_by("estimated_delivery", "pk"):
+        s.where, s.late = journeys.position(s, now), journeys.is_late(s)
+        if s.where:
+            moving.append(s)
+        if s.late or (s.where and s.where["state"] in ("stuck", "there")):
+            attention.append(s)
+    finished = counts.get("delivered", 0) + counts.get("failed", 0)
+    return render(request, "dashboard.html", {
+        "map_data": map_data(business), "counts": counts, "total": sum(counts.values()), "moving": moving, "attention": attention,
+        "waiting": counts.get("pending", 0) + counts.get("picked_up", 0), "failed": mine.filter(status="failed").order_by("-updated_at")[:5],
+        "together": journeys.ride_together(business), "reports": RoadReport.open_now(business), "kinds": RoadReport.KINDS,
+        "delivered_share": round(100 * counts.get("delivered", 0) / finished) if finished else None, "finished": finished,
+    })
+
+
+@login_required
+@require_POST
+def road_report(request):
+    """Someone says a road is blocked. Answers with what every driver on the road will do about it."""
+    business = request.user.profile.get_or_create_business()
+    try:
+        data = json.loads(request.body)
+        lon, lat = float(data["lon"]), float(data["lat"])
+        hours = float(data["hours"]) if data.get("hours") else None
+    except (ValueError, KeyError, TypeError):
+        return JsonResponse({"message": "Tap a road on the map first."}, status=400)
+    road, spot, away = roads.net().snap(lon, lat)
+    if not away < 40 or data.get("kind") not in dict(RoadReport.KINDS) or (hours is not None and not 0 < hours <= 24 * 90):
+        return JsonResponse({"message": "Tap a road on the map first."}, status=400)
+    report = RoadReport.objects.create(
+        business=business, reported_by=request.user, road=road, spot=min(0.98, max(0.02, spot)), near=roads.net().near(road, spot),
+        kind=data["kind"], opens_at=timezone.now() + timezone.timedelta(hours=hours) if hours else None)
+    return JsonResponse({"report": report_json(report), "did": journeys.roads_changed(business), "map": map_data(business)})
+
+
+@login_required
+@require_POST
+def road_open(request, pk):
+    business = request.user.profile.get_or_create_business()
+    report = get_object_or_404(RoadReport, pk=pk, business=business)
+    if not report.opened_at:
+        report.opened_at = timezone.now()
+        report.save(update_fields=["opened_at"])
+    return JsonResponse({"did": journeys.roads_changed(business), "map": map_data(business)})
+
+
+@login_required
+@require_POST
+def shipment_check_in(request, pk):
+    shipment = get_object_or_404(Shipment, pk=pk, business=request.user.profile.get_or_create_business())
+    town = request.POST.get("town", "")
+    if journeys.check_in(shipment, town):
+        messages.success(request, f"Checked in at {roads.place(town)}. The arrival time is worked out again from there.")
     else:
-        date_range = "all"
+        messages.error(request, "That town is not on the map. Pick one from the list.")
+    return redirect("shipment_detail", pk=pk)
 
-    counts = queryset.values("status").annotate(total=Count("id"))
-    status_counts = {entry["status"]: entry["total"] for entry in counts}
-    latest_shipments = queryset.select_related("user")[:8]
-    status_counts["all"] = queryset.count()
 
-    delivered_count = queryset.filter(status="delivered").count()
-    failed_count = queryset.filter(status="failed").count()
-    active_count = queryset.exclude(status__in=["delivered", "failed"]).count()
-    completed_count = delivered_count + failed_count
-    delivery_success_rate = round((delivered_count / completed_count) * 100, 1) if completed_count else 0
+@login_required
+@require_POST
+def ride_together(request):
+    """Puts waiting parcels on one truck."""
+    business = request.user.profile.get_or_create_business()
+    picked = Shipment.objects.filter(business=business, pk__in=[k for k in request.POST.getlist("shipment") if k.isdigit()], status__in=["pending", "picked_up"])
+    if picked.count() > 1:
+        used = set(Shipment.objects.filter(business=business).values_list("route_code", flat=True))
+        name = next(f"Truck {i}" for i in range(1, len(used) + 2) if f"Truck {i}" not in used)
+        messages.success(request, f"{picked.update(route_code=name)} parcels are now on {name}.")
+    return redirect("dashboard")
 
-    transit_hours = []
-    for shipment in queryset.filter(status="delivered").only("created_at", "updated_at"):
-        if shipment.created_at and shipment.updated_at:
-            elapsed_hours = (shipment.updated_at - shipment.created_at).total_seconds() / 3600
-            if elapsed_hours >= 0:
-                transit_hours.append(elapsed_hours)
-    avg_transit_hours = round(sum(transit_hours) / len(transit_hours), 1) if transit_hours else 0
-    avg_transit_days = round(avg_transit_hours / 24, 1) if avg_transit_hours else 0
 
-    carrier_summary = list(
-        queryset.values("carrier")
-        .annotate(
-            total=Count("id"),
-            delivered=Count("id", filter=Q(status="delivered")),
-            failed=Count("id", filter=Q(status="failed")),
-        )
-        .order_by("-total")[:5]
-    )
-    for carrier in carrier_summary:
-        carrier["share_pct"] = round((carrier["total"] / max(status_counts.get("all", 0), 1)) * 100, 0) if status_counts.get("all", 0) else 0
-
-    route_summary = list(
-        queryset.exclude(route_code="")
-        .values("route_code")
-        .annotate(
-            total=Count("id"),
-            in_progress=Count("id", filter=Q(status__in=["picked_up", "in_transit", "out_for_delivery"])),
-            delivered=Count("id", filter=Q(status="delivered")),
-            failed=Count("id", filter=Q(status="failed")),
-        )
-        .order_by("-total")[:5]
-    )
-    dispatch_board = list(
-        queryset.exclude(route_code="")
-        .values("route_code", "driver_name", "dispatch_priority")
-        .annotate(
-            total=Count("id"),
-            in_progress=Count("id", filter=Q(status__in=["picked_up", "in_transit", "out_for_delivery"])),
-            due_soon=Count("id", filter=Q(sla_due_at__lt=timezone.now() + timezone.timedelta(hours=2), status__in=["pending", "picked_up", "in_transit", "out_for_delivery"])),
-            updated_at=Max("updated_at"),
-        )
-        .order_by("-total")[:6]
-    )
-    for route in dispatch_board:
-        route["progress_pct"] = round((route["in_progress"] / max(route["total"], 1)) * 100, 0) if route["total"] else 0
-    route_coverage = round((queryset.exclude(route_code="").count() / max(status_counts.get("all", 0), 1)) * 100, 1) if status_counts.get("all", 0) else 0
-    carrier_sync_count = queryset.exclude(carrier_tracking_number="").filter(business__carrier_sync_enabled=True).count()
-    sla_risk_count = queryset.filter(
-        status__in=["pending", "picked_up", "in_transit", "out_for_delivery"],
-        sla_due_at__lt=timezone.now() + timezone.timedelta(hours=2),
-    ).count()
-
-    alert_shipments = list(
-        queryset.filter(status__in=["failed", "out_for_delivery"]).order_by("-updated_at")[:5]
-    )
-
-    return render(
-        request,
-        "dashboard.html",
-        {
-            "status_counts": status_counts,
-            "latest_shipments": latest_shipments,
-            "shipment_status_choices": STATUS_CHOICES,
-            "organization": business.name,
-            "date_range": date_range,
-            "delivered_count": delivered_count,
-            "failed_count": failed_count,
-            "active_count": active_count,
-            "delivery_success_rate": delivery_success_rate,
-            "avg_transit_days": avg_transit_days,
-            "carrier_summary": carrier_summary,
-            "route_summary": route_summary,
-            "dispatch_board": dispatch_board,
-            "route_coverage": route_coverage,
-            "carrier_sync_count": carrier_sync_count,
-            "sla_risk_count": sla_risk_count,
-            "alert_shipments": alert_shipments,
-        },
-    )
+@login_required
+def shipment_quote(request):
+    """How long a trip would take, for the new shipment page."""
+    due = None
+    if request.GET.get("due"):
+        parsed = parse_datetime(request.GET["due"])
+        due = timezone.make_aware(parsed) if parsed and timezone.is_naive(parsed) else parsed
+    q = journeys.quote(request.GET.get("from", ""), request.GET.get("to", ""), due, request.user.profile.get_or_create_business())
+    return JsonResponse(q)
 
 
 @login_required
@@ -313,30 +341,11 @@ def shipments_list(request):
 @require_POST
 def populate_demo_telemetry(request):
     business = request.user.profile.get_or_create_business()
-    samples = [
-        ("pending", "Morgan Reed", "Seattle, WA", "Portland, OR", "In-house fleet"),
-        ("picked_up", "Avery Chen", "San Francisco, CA", "Sacramento, CA", "FedEx"),
-        ("in_transit", "Jordan Blake", "Austin, TX", "Denver, CO", "DHL"),
-        ("out_for_delivery", "Riley Morgan", "Boston, MA", "New York, NY", "In-house fleet"),
-        ("delivered", "Casey Taylor", "Chicago, IL", "Austin, TX", "FedEx"),
-        ("failed", "Sam Rivera", "Phoenix, AZ", "Las Vegas, NV", "DHL"),
-    ]
-    created_count = 0
-    for status, recipient, origin, destination, carrier in samples:
-        shipment = Shipment.objects.create(
-            user=request.user,
-            business=business,
-            recipient_name=recipient,
-            recipient_phone="+1 555 010 2040",
-            origin=origin,
-            destination=destination,
-            carrier=carrier,
-            status=status,
-            failure_reason="gate_locked" if status == "failed" else "",
-        )
-        created_count += 1
-    messages.success(request, f"{created_count} sample shipments added to your fleet.")
-    return redirect(request.POST.get("next") or "dashboard")
+    from .management.commands.seed_demo import fill
+
+    count = fill(request.user, fixed_ids=False)
+    messages.success(request, f"{count} sample shipments added.")
+    return redirect("dashboard")
 
 
 @login_required
@@ -367,7 +376,7 @@ def shipment_detail(request, pk):
                     delivery_pin=delivery_pin,
                     failure_reason=failure_reason,
                 )
-                messages.success(request, f"Shipment transition recorded successfully ({shipment.get_status_display()}).")
+                messages.success(request, f"Saved. This shipment is now: {shipment.get_status_display().lower()}.")
                 return redirect("shipment_detail", pk=shipment.pk)
             except ValidationError as err:
                 status_form.add_error(None, err.message if hasattr(err, "message") else str(err))
@@ -379,6 +388,12 @@ def shipment_detail(request, pk):
             "shipment": shipment,
             "status_form": status_form,
             "delivery_preference_request": getattr(shipment, "delivery_preference_request", None),
+            "history": list(shipment.history.order_by("-created_at")),
+            "late": journeys.is_late(shipment),
+            "where": journeys.position(shipment),
+            "strip": journeys.strip(shipment.journey),
+            "map_data": {"trucks": [truck(shipment)], "reports": map_data(business)["reports"]} if shipment.status == "in_transit" and shipment.journey else None,
+            "towns": sorted(roads.net().city),
         },
     )
 
@@ -395,7 +410,7 @@ def shipment_edit(request, pk):
             return redirect("shipment_detail", pk=shipment.pk)
     else:
         form = ShipmentForm(instance=shipment)
-    return render(request, "shipments/form.html", {"form": form, "shipment": shipment, "editing": True})
+    return render(request, "shipments/form.html", {"form": form, "shipment": shipment, "editing": True, "towns": sorted(roads.net().city)})
 
 
 @login_required
@@ -408,11 +423,11 @@ def shipment_create(request):
             shipment.user = request.user
             shipment.business = business
             shipment.save()
-            messages.success(request, f"Shipment created successfully. PIN: {shipment.delivery_pin_raw}")
+            messages.success(request, f"Shipment saved. The delivery PIN is {shipment.delivery_pin_raw}.")
             return redirect("shipment_detail", pk=shipment.pk)
     else:
         form = ShipmentForm()
-    return render(request, "shipments/form.html", {"form": form, "shipment": None, "editing": False})
+    return render(request, "shipments/form.html", {"form": form, "shipment": None, "editing": False, "towns": sorted(roads.net().city)})
 
 
 @login_required
@@ -571,13 +586,13 @@ def batch_update_api(request):
 
     for num in tracking_numbers:
         if num not in found_numbers:
-            failed.append({"tracking_number": num, "reason": "Shipment not found in tenant fleet."})
+            failed.append({"tracking_number": num, "reason": "No shipment has this number."})
 
     for shipment in shipments:
         if not shipment.can_transition(shipment.status, target_status):
             failed.append({
                 "tracking_number": shipment.tracking_number,
-                "reason": f"Cannot transition from '{shipment.status}' to '{target_status}'.",
+                "reason": f"Cannot go from {shipment.get_status_display().lower()} to {dict(STATUS_CHOICES)[target_status].lower()}.",
             })
             continue
 
@@ -586,7 +601,7 @@ def batch_update_api(request):
                 shipment.transition_to(
                     target_status,
                     location=location,
-                    note=note or f"Batch dispatched via scanner console.",
+                    note=note or "Scanned.",
                 )
             updated.append(shipment.tracking_number)
         except Exception as exc:
@@ -604,6 +619,7 @@ def batch_update_api(request):
 
 @login_required
 def profile_view(request):
+    tabs = [("general", "Company"), ("notifications", "Emails"), ("api", "Webhook"), ("security", "Password")]
     profile = request.user.profile
     business = profile.get_or_create_business()
     active_tab = request.GET.get("tab", "general")
@@ -618,6 +634,7 @@ def profile_view(request):
                 return redirect(f"{reverse('profile')}?tab=security")
             return render(request, "profile.html", {
                 "active_tab": active_tab,
+        "tabs": tabs,
                 "settings_form": ProfileSettingsForm(instance=profile),
                 "password_form": password_form,
                 "business": business,
@@ -652,7 +669,7 @@ def profile_view(request):
             profile.webhook_events = events
             profile.save(update_fields=["webhook_url", "webhook_events"])
 
-            messages.success(request, "Webhook configuration updated. Deliveries are actively queued via Celery.")
+            messages.success(request, "Webhook saved.")
             return redirect(f"{reverse('profile')}?tab=api")
 
         if active_tab == "notifications":
@@ -671,13 +688,13 @@ def profile_view(request):
                 "notify_on_exception",
                 "delivery_reminder_hours",
             ])
-            messages.success(request, "Notification preferences updated for this workspace.")
+            messages.success(request, "Messages saved.")
             return redirect(f"{reverse('profile')}?tab=notifications")
 
         settings_form = ProfileSettingsForm(request.POST, instance=profile)
         if settings_form.is_valid():
             profile = settings_form.save()
-            messages.success(request, "Organization settings updated successfully.")
+            messages.success(request, "Settings saved.")
             return redirect(f"{reverse('profile')}?tab={active_tab}")
         password_form = PasswordChangeForm(request.user)
     else:
@@ -689,6 +706,7 @@ def profile_view(request):
 
     return render(request, "profile.html", {
         "active_tab": active_tab,
+        "tabs": tabs,
         "settings_form": settings_form,
         "password_form": password_form,
         "api_form": api_form,
@@ -740,6 +758,11 @@ def public_tracking_page(request):
         {
             "shipment": shipment,
             "tracking_number": tracking_number,
+            "where": journeys.position(shipment) if shipment else None,
+            "strip": journeys.strip(shipment.journey) if shipment and shipment.status in ("in_transit", "out_for_delivery", "delivered") else [],
+            "changes": [entry for entry in shipment.history.all()][::-1] if shipment else [],
+            "map_data": {"trucks": [truck(shipment, private=False)], "reports": [report_json(r) for r in RoadReport.open_now(shipment.business)]}
+            if shipment and shipment.status == "in_transit" and shipment.journey else None,
             "recent_shipments": recent_shipments,
             "shipment_status_choices": STATUS_CHOICES,
             "rate_limited": False,

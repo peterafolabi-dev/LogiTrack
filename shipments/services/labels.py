@@ -35,7 +35,7 @@ def generate_thermal_label_pdf(shipment, public_tracking_url: str) -> bytes:
     pdf.setFont("Helvetica-Bold", 16)
     pdf.drawString(20, height - 32, "LOGITRACK")
     pdf.setFont("Helvetica", 9)
-    pdf.drawString(120, height - 30, "ENTERPRISE DISPATCH")
+    pdf.drawString(120, height - 30, "DELIVERY LABEL")
 
     carrier_name = shipment.carrier or "In-house fleet"
     pdf.setFont("Helvetica-Bold", 8)
@@ -48,11 +48,11 @@ def generate_thermal_label_pdf(shipment, public_tracking_url: str) -> bytes:
     pdf.setFont("Helvetica-Bold", 7)
     pdf.drawString(20, height - 54, "FROM / ORIGIN:")
     
-    business_name = getattr(getattr(shipment, "business", None), "name", "") or "LogiTrack Logistics Center"
+    business_name = getattr(getattr(shipment, "business", None), "name", "") or "LogiTrack"
     pdf.setFont("Helvetica-Bold", 9)
     pdf.drawString(20, height - 66, business_name[:38])
     pdf.setFont("Helvetica", 8)
-    pdf.drawString(20, height - 78, (shipment.origin or "Dispatch Terminal 01")[:42])
+    pdf.drawString(20, height - 78, (shipment.origin or "")[:42])
 
     created_str = shipment.created_at.strftime("%Y-%m-%d %H:%M")
     pdf.setFont("Helvetica", 7)
