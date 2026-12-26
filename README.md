@@ -21,6 +21,10 @@ Report a flood once and every truck heading for it finds another way, every arri
 | **Customer page** | The road as a strip: every town, every night parked, the arrival time. |
 | Also | Label scanning, CSV import with row checks, PIN + signature + photo on delivery, signed webhooks, emails. |
 
+## The desk
+
+![LogiTrack pages](docs/every-page.jpg)
+
 ## How the road brain works
 
 `shipments/services/roads.py`, about 400 lines and no routing library.
